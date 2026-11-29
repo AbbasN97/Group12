@@ -1,0 +1,46 @@
+{% extends "aiops/base.html" %}
+{% load aiops_tags %}
+{% block title %}AI Interaction Log | Alderwick{% endblock %}
+{% block content %}
+<div class="page-header"><div><h1>AI interaction log</h1><p>Every AI request, newest first. Previews are redacted and truncated.</p></div>
+  <a class="btn btn-secondary" href="{% querystring format='csv' page=None %}">Export CSV</a></div>
+<form class="card" method="get" style="margin-bottom:16px"><div class="card-body toolbar" style="flex-wrap:wrap">
+  <label class="sr-only" for="l-range">Range</label>
+  <select class="input" id="l-range" name="range">{% for r in ranges %}<option value="{{ r }}" {% if r == f.range %}selected{% endif %}>Last {{ r }}</option>{% endfor %}</select>
+  <label class="sr-only" for="l-feature">Feature</label>
+  <select class="input" id="l-feature" name="feature"><option value="">All features</option>{% for slug, name in feature_choices %}<option value="{{ slug }}" {% if slug == f.feature %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+  <label class="sr-only" for="l-status">Outcome</label>
+  <select class="input" id="l-status" name="status"><option value="">All outcomes</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if v == status %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  <label class="sr-only" for="l-role">Role</label>
+  <select class="input" id="l-role" name="role"><option value="">All roles</option>{% for r in role_choices %}<option value="{{ r }}" {% if r == role %}selected{% endif %}>{{ r|humanize_slug }}</option>{% endfor %}</select>
+  <label class="sr-only" for="l-fb">Feedback</label>
+  <select class="input" id="l-fb" name="feedback"><option value="">Any feedback</option>
+    <option value="helpful" {% if feedback == 'helpful' %}selected{% endif %}>👍 Helpful</option>
+    <option value="not_helpful" {% if feedback == 'not_helpful' %}selected{% endif %}>👎 Not helpful</option>
+    <option value="unrated" {% if feedback == 'unrated' %}selected{% endif %}>Unrated</option></select>
+  <label class="sr-only" for="l-src">Source</label>
+  <select class="input" id="l-src" name="source">
+    <option value="all" {% if f.source == 'all' %}selected{% endif %}>Live + demo</option>
+    <option value="live" {% if f.source == 'live' %}selected{% endif %}>Live only</option>
+    <option value="demo" {% if f.source == 'demo' %}selected{% endif %}>Demo only</option></select>
+  <button class="btn btn-secondary" type="submit">Filter</button>
+</div></form>
+<div class="card"><div class="table-wrap"><table class="table">
+  <thead><tr><th>Time</th><th>Feature</th><th>Role</th><th>Outcome</th><th>Input (redacted)</th><th class="num">Latency</th><th class="num">Tokens</th><th>Feedback</th></tr></thead>
+  <tbody>
+    {% for i in page %}
+    <tr>
+      <td><a href="{% url 'aiops:interaction_detail' i.pk %}">{{ i.created_at|date:"M j, g:i:s A" }}</a>{% if i.is_synthetic %}<div><span class="tag">demo</span></div>{% endif %}</td>
+      <td>{{ i.info.name }}</td>
+      <td>{{ i.role|humanize_slug }}</td>
+      <td>{% ai_status_badge i.status i.get_status_display %}{% if i.guardrail %}<div class="muted" style="font-size:.78rem">{{ i.guardrail|humanize_slug }}</div>{% endif %}{% if i.error_type %}<div class="muted" style="font-size:.78rem">{{ i.error_type }}</div>{% endif %}</td>
+      <td style="max-width:340px">{{ i.input_preview|truncatechars:110|default:"—" }}</td>
+      <td class="num">{{ i.latency_ms|seconds }}</td>
+      <td class="num">{% if i.total_tokens %}{{ i.total_tokens }}{% else %}—{% endif %}</td>
+      <td>{% if i.feedback == 1 %}👍{% elif i.feedback == -1 %}👎{% else %}<span class="muted">—</span>{% endif %}</td>
+    </tr>
+    {% empty %}<tr><td colspan="8" class="empty">No interactions match.</td></tr>{% endfor %}
+  </tbody>
+</table></div></div>
+{% include "includes/pagination.html" %}
+{% endblock %}

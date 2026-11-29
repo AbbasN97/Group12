@@ -88,6 +88,9 @@
   .ai-form button { padding: .6rem .85rem; }
   .ai-note { padding: 0 .85rem .75rem; color: #52726c; background: #fff; font-size: .72rem; line-height: 1.35; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .ai-feedback { display: flex; gap: .35rem; align-items: center; margin: -.25rem 0 .5rem; font-size: .75rem; color: #5b6b76; }
+  .ai-feedback button { border: 1px solid #c7d8d4; background: #fff; border-radius: 999px; padding: .1rem .5rem; cursor: pointer; font-size: .8rem; }
+  .ai-feedback button:hover { background: #e3f1f1; }
   @media (max-width: 600px) { .ai-assistant { right: 1rem; bottom: 1rem; } }
 </style>
 <aside class="ai-assistant" aria-label="Alderwick Assist">
@@ -124,6 +127,31 @@
     thread.append(message);
     thread.scrollTop = thread.scrollHeight;
   };
+  // Thumbs up / down, reported to the AI operations dashboard.
+  const addFeedback = (id) => {
+    const row = document.createElement('div');
+    row.className = 'ai-feedback';
+    row.append('Was this helpful?');
+    [[1, '👍', 'Helpful'], [-1, '👎', 'Not helpful']].forEach(([value, icon, name]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = icon;
+      button.setAttribute('aria-label', name);
+      button.addEventListener('click', async () => {
+        row.textContent = 'Thanks for the feedback.';
+        try {
+          await fetch(`/ai/feedback/${id}/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+            body: JSON.stringify({ value })
+          });
+        } catch (error) { /* feedback is best-effort */ }
+      });
+      row.append(button);
+    });
+    thread.append(row);
+    thread.scrollTop = thread.scrollHeight;
+  };
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const text = input.value.trim();
@@ -141,6 +169,7 @@
       if (!response.ok) throw new Error(data.error || 'Request failed');
       const label = data.intent === 'cancel' ? 'Open my appointments →' : data.intent === 'appointment' ? 'Request an appointment →' : '';
       addMessage(data.reply || 'I’m sorry, I couldn’t answer that.', false, label ? { href: data.appointment_url, label } : null);
+      if (data.interaction_id) addFeedback(data.interaction_id);
     } catch (error) {
       addMessage('I’m having trouble connecting right now. You can still use the appointment request button above.', false);
     } finally {

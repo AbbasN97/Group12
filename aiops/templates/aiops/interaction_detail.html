@@ -1,0 +1,42 @@
+{% extends "aiops/base.html" %}
+{% load aiops_tags %}
+{% block title %}AI Interaction #{{ i.pk }} | Alderwick{% endblock %}
+{% block content %}
+<div class="breadcrumbs"><a href="{% url 'aiops:interactions' %}">Interaction log</a> / #{{ i.pk }}</div>
+<div class="page-header"><div><h1>{{ info.name }} <span style="font-size:1rem">{% ai_status_badge i.status i.get_status_display %}</span></h1><p>{{ i.created_at|date:"l, F j, Y g:i:s A" }}{% if i.is_synthetic %} &middot; <span class="tag">synthetic demo data</span>{% endif %}</p></div></div>
+<div class="grid grid-2">
+  <div class="card">
+    <div class="card-header"><h2>Request</h2></div>
+    <dl class="kv">
+      <dt>Feature</dt><dd>{{ info.name }} <span class="muted">({{ i.feature }}, {{ info.audience }})</span></dd>
+      <dt>User type</dt><dd>{{ i.role|humanize_slug }}</dd>
+      <dt>User</dt><dd>{% if i.user %}{{ i.user.username }}{% else %}<span class="muted">Visitor (not signed in)</span>{% endif %}</dd>
+      <dt>Data scope</dt><dd>{{ i.data_scope|humanize_slug|default:"Unspecified" }}</dd>
+      <dt>Guardrail</dt><dd>{{ i.guardrail|humanize_slug|default:"None" }}</dd>
+      <dt>Request ID</dt><dd>{% if i.request_id %}<code>{{ i.request_id }}</code> <span class="muted">search logs/alderwick.log for this ID</span>{% else %}—{% endif %}</dd>
+      <dt>Feedback</dt><dd>{% if i.feedback == 1 %}👍 Helpful{% elif i.feedback == -1 %}👎 Not helpful{% else %}<span class="muted">Not rated</span>{% endif %}{% if i.feedback_at %} <span class="muted">({{ i.feedback_at|timesince }} ago)</span>{% endif %}</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2>Model call</h2></div>
+    <dl class="kv">
+      <dt>Model</dt><dd><code>{{ i.model|default:"— (no Gemini call)" }}</code></dd>
+      <dt>Latency</dt><dd>{{ i.latency_ms|seconds }}</dd>
+      <dt>Input tokens</dt><dd>{{ i.input_tokens|default:"—" }}</dd>
+      <dt>Output tokens</dt><dd>{{ i.output_tokens|default:"—" }}</dd>
+      <dt>Prompt size</dt><dd>{{ i.prompt_chars }} characters (incl. system instruction)</dd>
+      <dt>Response size</dt><dd>{{ i.response_chars }} characters</dd>
+      <dt>Error</dt><dd>{{ i.error_type|default:"None" }}</dd>
+    </dl>
+  </div>
+  <div class="card" style="grid-column:1/-1">
+    <div class="card-header"><h2>Redacted previews</h2><span class="muted" style="font-size:.8rem">First 300 characters, identifiers removed</span></div>
+    <div class="card-body stack">
+      <div><strong>User input</strong><div class="ai-preview">{{ i.input_preview|default:"(none)" }}</div></div>
+      <div><strong>AI output</strong><div class="ai-preview">{{ i.output_preview|default:"(none)" }}</div></div>
+      {% if i.metadata %}<div><strong>Metadata</strong><div class="ai-preview">{% for k, v in i.metadata.items %}{{ k }}: {{ v }}
+{% endfor %}</div></div>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
