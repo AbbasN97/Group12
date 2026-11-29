@@ -9,7 +9,7 @@ The application serves four types of users:
 | Patients and visitors | Public site and patient portal | Find providers, request appointments, view records, send messages |
 | Front office | `/staff/front-office/` | Work the request queue, schedule, check patients in, answer administrative messages |
 | Doctors | `/staff/clinician/` | Review schedules and charts, write and sign notes, answer clinical messages |
-| AI engineers | `/staff/ai-operations/` | AI operations workspace (empty: the application has no AI features) |
+| AI engineers | `/staff/ai-operations/` | AI operations dashboard: monitor usage, quality, latency, cost, and safety of the AI features |
 
 Sign-in details for every account are in **[USER-GUIDE.md](USER-GUIDE.md)**.
 
@@ -61,6 +61,16 @@ Optional environment variables:
 | `GOOGLE_GENAI_USE_VERTEXAI` | Which endpoint the key is sent to. The Codespace sets it to `true`, which sends requests to Vertex AI (`aiplatform.googleapis.com`), as GCP project keys need. With an AI Studio key, set it to `false`, which sends requests to `generativelanguage.googleapis.com`. Using the wrong endpoint for your key fails with `403 API_KEY_SERVICE_BLOCKED`. |
 
 On your own computer, run `export GEMINI_API_KEY=...` before `runserver`. The `/dev/gemini/` page is not linked from the application and returns 404 when `DJANGO_DEBUG=0`. Send synthetic text only, never real patient information.
+
+## AI monitoring
+
+Every AI feature reports to the AI operations dashboard. Pass `feature=` and `request=` to `gemini.generate_text()` and the call is recorded automatically; record non-Gemini answers (rule-based replies, guardrail refusals) with `aiops.tracking.record()`. Register new feature slugs in [aiops/features.py](aiops/features.py). Details: [docs/AI_DASHBOARD.md](docs/AI_DASHBOARD.md).
+
+```bash
+python manage.py seed_ai_activity          # load ~600 synthetic AI interactions for demos
+python manage.py seed_ai_activity --clear  # remove them again
+python manage.py test aiops                # dashboard and telemetry tests (Gemini is mocked)
+```
 
 ## Demo data
 

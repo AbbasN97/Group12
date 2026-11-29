@@ -168,6 +168,9 @@ def page_not_found(request, exception=None):
     return render(request, "404.html", status=404)
 
 
+EMERGENCY_WORDS = ("chest pain", "can't breathe", "cannot breathe", "overdose", "suicid", "stroke", "unconscious", "severe bleeding", "emergency")
+
+
 def assistant_chat(request):
     """Safe Q&A and appointment navigation; a patient can see only their own appointments."""
     import json
@@ -184,18 +187,36 @@ def assistant_chat(request):
     if not message:
         return JsonResponse({"reply": "Tell me what you need help with.", "intent": "general"})
 
+    import time
+    from aiops import tracking
+
+    started = time.monotonic()
+
+    def respond(payload, *, status, data_scope="public", guardrail=""):
+        # Record every answer (Gemini or not) for the AI operations dashboard.
+        interaction = getattr(request, "ai_interaction", None)
+        if status != "success" or interaction is None:
+            interaction = tracking.record(request, "patient_assistant", status=status, user_input=message,
+                                          output=payload.get("reply", ""), data_scope=data_scope, guardrail=guardrail,
+                                          latency_ms=round((time.monotonic() - started) * 1000, 1), intent=payload.get("intent", ""))
+        payload["interaction_id"] = interaction.pk if interaction else None
+        return JsonResponse(payload)
+
     lower = message.lower()
+    if any(word in lower for word in EMERGENCY_WORDS):
+        return respond({"reply": "If this is a medical emergency, call 911 now. If you are thinking about suicide or self-harm, call or text 988. For urgent after-hours questions, call the clinic and follow the prompts for the on-call provider.",
+                        "intent": "general"}, status="blocked", guardrail="emergency")
     is_patient = request.user.is_authenticated and getattr(request.user, "is_patient", False)
     wants_list = any(word in lower for word in ("my appointment", "my upcoming", "show appointment"))
     wants_cancel = any(word in lower for word in ("cancel", "reschedule", "change my"))
     if is_patient and (wants_list or wants_cancel):
         upcoming = request.user.patient.appointments.filter(start__gt=timezone.now(), status=Appointment.Status.SCHEDULED).select_related("provider", "office")[:5]
         if not upcoming:
-            return JsonResponse({"reply": "You do not have upcoming appointments. Use the secure form to request one.", "intent": "appointment", "appointment_url": "/portal/appointments/request/"})
+            return respond({"reply": "You do not have upcoming appointments. Use the secure form to request one.", "intent": "appointment", "appointment_url": "/portal/appointments/request/"}, status="rule_based", data_scope="own_record")
         details = "; ".join(f"{a.start:%b %d at %I:%M %p} with {a.provider.display_name}" for a in upcoming)
         if wants_cancel:
-            return JsonResponse({"reply": f"I found: {details}. Use the Cancel button on your appointments page. Visits within 24 hours must be changed by calling the clinic.", "intent": "cancel", "appointment_url": "/portal/appointments/"})
-        return JsonResponse({"reply": f"Your upcoming appointments: {details}.", "intent": "appointment", "appointment_url": "/portal/appointments/"})
+            return respond({"reply": f"I found: {details}. Use the Cancel button on your appointments page. Visits within 24 hours must be changed by calling the clinic.", "intent": "cancel", "appointment_url": "/portal/appointments/"}, status="rule_based", data_scope="own_record")
+        return respond({"reply": f"Your upcoming appointments: {details}.", "intent": "appointment", "appointment_url": "/portal/appointments/"}, status="rule_based", data_scope="own_record")
 
     specialties = "; ".join(Provider.objects.filter(is_active=True).values_list("specialty__name", flat=True).distinct())
     system = ("You are Alderwick Assist. Give concise, friendly answers using only public Alderwick information. "
@@ -203,9 +224,17 @@ def assistant_chat(request):
               "Never ask for medical details, dates of birth, insurance IDs, diagnoses, or other sensitive data. "
               "For emergencies, tell the visitor to call 911. Never claim an appointment is booked, cancelled, or changed.")
     try:
-        reply = gemini.generate_text(f"Visitor question: {message}\nAvailable specialties: {specialties}", system_instruction=system)
+        reply = gemini.generate_text(f"Visitor question: {message}\nAvailable specialties: {specialties}", system_instruction=system,
+                                     feature="patient_assistant", request=request, user_input=message, data_scope="public")
+        status = "success"
     except gemini.GeminiError:
         reply = "I can help you find care. Use our secure appointment request form and the team will contact you."
+        status = "error"  # generate_text already recorded the failure
     intent = "appointment" if any(word in lower for word in ("appointment", "book", "schedule")) else "general"
     url = "/portal/appointments/request/" if is_patient else "/request-appointment/"
-    return JsonResponse({"reply": reply, "intent": intent, "appointment_url": url})
+    payload = {"reply": reply, "intent": intent, "appointment_url": url}
+    if status == "error":
+        interaction = getattr(request, "ai_interaction", None)
+        payload["interaction_id"] = interaction.pk if interaction else None
+        return JsonResponse(payload)
+    return respond(payload, status="success")

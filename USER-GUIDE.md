@@ -30,7 +30,7 @@ Every account of the same type shares one password.
 | Patient | `luis.hernandez` | Spanish-speaking patient with diabetes, high blood pressure, and a question about his A1c results |
 | Front office | `brittany.hale` | Front Office Supervisor at the Sugar House clinic |
 | Doctor | `james.whitaker` | Family medicine physician with a full schedule today, unsigned notes, and patient messages |
-| AI engineer | `nikhil.rao` | Access to the (currently empty) AI operations dashboard |
+| AI engineer | `nikhil.rao` | AI operations dashboard: usage, quality, latency, cost, and guardrails of every AI feature |
 
 ## What each user type can do
 
@@ -69,7 +69,10 @@ Doctors cannot open charts of patients outside their care relationships. Every a
 
 ### AI engineers
 
-- Access the AI operations workspace. It has no data yet, because the application has no AI features.
+- Open the AI operations dashboard (`/staff/ai-operations/`): health alerts, request volume by outcome, success rate, p95 latency, token usage and estimated cost, patient feedback, guardrail blocks, and data-access scope, per AI feature and per user type
+- Browse, filter, and export (CSV) the interaction log, and open any interaction for its redacted details
+- Run a live Gemini health check
+- To fill the dashboard with demo activity: `python manage.py seed_ai_activity` (flagged as demo data; `--clear` removes it)
 
 AI engineers cannot open the patient portal, front-office, or clinician workspaces.
 

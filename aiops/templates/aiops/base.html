@@ -1,0 +1,10 @@
+{% extends "layouts/staff.html" %}
+{% load static %}
+{% block title %}AI Operations | Alderwick{% endblock %}
+{% block workspace_name %}AI Operations{% endblock %}
+{% block sidebar %}
+<link rel="stylesheet" href="{% static 'css/aiops.css' %}">
+<div class="nav-label">AI operations</div>
+<a class="nav-item {% if nav == 'dashboard' %}active{% endif %}" href="{% url 'aiops:index' %}">Dashboard</a>
+<a class="nav-item {% if nav == 'log' %}active{% endif %}" href="{% url 'aiops:interactions' %}">Interaction log</a>
+{% endblock %}

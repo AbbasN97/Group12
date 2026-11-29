@@ -1,15 +1,174 @@
-{% extends "layouts/staff.html" %}
-{% block title %}AI Operations | Alderwick{% endblock %}
-{% block workspace_name %}AI Operations{% endblock %}
-{% block sidebar %}
-<div class="nav-label">AI operations</div>
-<a class="nav-item active" href="{% url 'aiops:index' %}">Dashboard</a>
-{% endblock %}
+{% extends "aiops/base.html" %}
+{% load aiops_tags humanize %}
 {% block content %}
-<div class="page-header"><div><h1>AI operations dashboard</h1><p>Monitoring for Alderwick's AI assistants.</p></div></div>
-<div class="card"><div class="empty empty-lg">
-  <h2>No AI services are connected yet</h2>
-  <p>Alderwick has not deployed any AI assistants. Once assistants are integrated into the patient site, front-office workspace, or clinician workspace, their usage and performance will be reported here.</p>
-  <p class="muted">Access to this workspace is limited to the AI engineering team.</p>
+<div class="page-header"><div><h1>AI operations dashboard</h1><p>Usage, quality, speed, cost, and safety of every AI feature at Alderwick.</p></div>
+  <div class="toolbar">
+    <a class="btn btn-secondary" href="{% url 'aiops:interactions' %}?range={{ f.range }}&feature={{ f.feature }}&source={{ f.source }}">Interaction log</a>
+    <a class="btn btn-secondary" href="{% url 'aiops:interactions' %}?range={{ f.range }}&feature={{ f.feature }}&source={{ f.source }}&format=csv">Export CSV</a>
+  </div>
+</div>
+
+<form class="ai-filters" method="get" aria-label="Dashboard filters">
+  <div class="seg" role="group" aria-label="Time range">
+    {% for r in ranges %}<a class="{% if r == f.range %}on{% endif %}" href="{% querystring range=r %}">{{ r }}</a>{% endfor %}
+  </div>
+  <input type="hidden" name="range" value="{{ f.range }}">
+  <label class="sr-only" for="ff">Feature</label>
+  <select class="input" id="ff" name="feature" onchange="this.form.submit()">
+    <option value="">All AI features</option>
+    {% for slug, name in feature_choices %}<option value="{{ slug }}" {% if slug == f.feature %}selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select>
+  <label class="sr-only" for="fs">Data source</label>
+  <select class="input" id="fs" name="source" onchange="this.form.submit()">
+    <option value="all" {% if f.source == 'all' %}selected{% endif %}>Live + demo data</option>
+    <option value="live" {% if f.source == 'live' %}selected{% endif %}>Live traffic only</option>
+    <option value="demo" {% if f.source == 'demo' %}selected{% endif %}>Demo data only</option>
+  </select>
+  <noscript><button class="btn btn-secondary btn-sm" type="submit">Apply</button></noscript>
+  <span class="spacer"></span>
+  <span class="muted" style="font-size:.85rem">{{ d.overall.total|intcomma }} interactions in view</span>
+</form>
+
+{% if demo_count and f.source != 'live' %}
+<div class="alert alert-info">This view includes <strong>{{ demo_count|intcomma }}</strong> synthetic demo interactions from <code>python manage.py seed_ai_activity</code>. Choose <em>Live traffic only</em> to see real usage.</div>
+{% endif %}
+
+{% if not has_any_data %}
+<div class="card ai-section"><div class="empty empty-lg">
+  <h2>No AI activity recorded yet</h2>
+  <p>Use Alderwick Assist on the public site, run the Gemini health check below, or load demo data with <code>python manage.py seed_ai_activity</code>.</p>
 </div></div>
+{% endif %}
+
+{# ---------- Alerts ---------- #}
+<div class="card ai-section">
+  <div class="card-header"><h2>Health alerts</h2><span class="muted" style="font-size:.8rem">Thresholds: errors &gt; {{ thresholds.error_rate|pct }}, p95 &gt; {{ thresholds.p95_latency_ms|seconds }}, thumbs-down &gt; {{ thresholds.negative_feedback_rate|pct }}, blocked &gt; {{ thresholds.blocked_rate|pct }} (min {{ thresholds.min_calls }} calls)</span></div>
+  <ul class="ai-alerts">
+    {% for a in d.alerts %}
+    <li><span class="badge badge-{{ a.level }}">{% if a.level == 'danger' %}Critical{% elif a.level == 'warning' %}Warning{% else %}Notice{% endif %}</span><div><strong>{{ a.title }}</strong><div class="sub">{{ a.detail }}</div></div></li>
+    {% empty %}
+    <li><span class="badge badge-success">✓ Healthy</span><div><strong>All AI features are within thresholds</strong><div class="sub">No error, latency, feedback, or guardrail alerts for this period.</div></div></li>
+    {% endfor %}
+  </ul>
+</div>
+
+{# ---------- KPIs ---------- #}
+{% with o=d.overall %}
+<div class="grid grid-4 ai-kpis">
+  <div class="card stat stat-accent"><div class="label">AI requests</div><div class="value">{{ o.total|intcomma }}</div><div class="hint">{{ o.unique_users }} signed-in users &middot; {{ o.unique_sessions }} sessions</div></div>
+  <div class="card stat {% if o.error_rate and o.error_rate > thresholds.error_rate %}stat-danger{% else %}stat-good{% endif %}"><div class="label">Gemini success rate</div><div class="value">{{ o.success_rate|pct:1 }}</div><div class="hint">{{ o.status.error }} errors of {{ o.gemini_calls }} Gemini calls</div></div>
+  <div class="card stat stat-accent"><div class="label">Latency (p95)</div><div class="value">{{ o.p95_latency_ms|seconds }}</div><div class="hint">median {{ o.p50_latency_ms|seconds }} &middot; avg {{ o.avg_latency_ms|seconds }}</div></div>
+  <div class="card stat stat-accent"><div class="label">Estimated cost</div><div class="value">{{ o.est_cost|usd }}</div><div class="hint">{{ o.total_tokens|compact }} tokens ({{ o.input_tokens|compact }} in / {{ o.output_tokens|compact }} out)</div></div>
+  <div class="card stat stat-accent"><div class="label">Rated helpful</div><div class="value">{{ o.helpful_rate|pct }}</div><div class="hint">{{ o.helpful }} of {{ o.rated }} rated answers</div></div>
+  <div class="card stat stat-warn"><div class="label">Guardrail blocks</div><div class="value">{{ o.status.blocked }}</div><div class="hint">{{ o.blocked_rate|pct:1 }} of requests</div></div>
+  <div class="card stat stat-accent"><div class="label">Answered without Gemini</div><div class="value">{{ o.status.rule_based }}</div><div class="hint">{{ o.rule_based_rate|pct:1 }} handled by rules / direct DB lookup</div></div>
+  <div class="card stat stat-accent"><div class="label">Customer vs employee</div><div class="value">{{ d.audience.customer.total }}<small> / {{ d.audience.employee.total }}</small></div><div class="hint">patients &amp; visitors / staff requests</div></div>
+</div>
+{% endwith %}
+
+{# ---------- Timeline ---------- #}
+<div class="card ai-section">
+  <div class="card-header"><h2>AI requests per {{ d.timeline.unit }}, by outcome</h2><span class="muted" style="font-size:.8rem">Hover a column for details</span></div>
+  <div class="ai-chart" role="img" aria-label="Stacked column chart of AI requests per {{ d.timeline.unit }} by outcome">
+    <div class="plot" style="margin-left:28px">
+      {% if d.timeline.peak %}
+      <div class="gridline" style="bottom:100%"><span>{{ d.timeline.peak }}</span></div>
+      <div class="gridline" style="bottom:50%"><span>{% widthratio d.timeline.peak 2 1 %}</span></div>
+      {% endif %}
+      {% for b in d.timeline.bars %}
+      <div class="col" tabindex="0">
+        <div class="colstack">
+          {% for s in b.segments %}<div class="seg-bar c-{{ s.status }}" style="height:{{ s.pct|floatformat:2 }}%"></div>{% endfor %}
+        </div>
+        <div class="tip"><strong>{{ b.label }}</strong> &middot; {{ b.total }} total{% for s in b.segments %}<br><i class="ai-sw c-{{ s.status }}"></i>{{ s.label }}: {{ s.count }}{% endfor %}</div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="xlabels" style="margin-left:28px">{% for b in d.timeline.bars %}<span>{% if b.show_label %}{{ b.label }}{% endif %}</span>{% endfor %}</div>
+  </div>
+  <div class="ai-legend"><span><i class="c-success"></i>Gemini answered</span><span><i class="c-rule_based"></i>Answered without Gemini</span><span><i class="c-blocked"></i>Blocked by guardrail</span><span><i class="c-error"></i>Error</span></div>
+</div>
+
+{# ---------- Per-feature table ---------- #}
+<div class="card ai-section">
+  <div class="card-header"><h2>Performance by AI feature</h2><a href="{% url 'aiops:interactions' %}?range={{ f.range }}&source={{ f.source }}">Open log</a></div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Feature</th><th>Audience</th><th class="num">Requests</th><th>Outcome mix</th><th class="num">Success</th><th class="num">p95 latency</th><th class="num">Tokens</th><th class="num">Est. cost</th><th class="num">Helpful</th></tr></thead>
+    <tbody>
+      {% for x in d.features %}
+      <tr>
+        <td><a href="{% querystring feature=x.slug %}"><strong>{{ x.name }}</strong></a><div class="muted" style="font-size:.78rem">{{ x.slug }}</div></td>
+        <td><span class="tag {% if x.audience == 'Customer-facing' %}tag-accent{% else %}tag-brand{% endif %}">{{ x.audience }}</span></td>
+        <td class="num">{{ x.total|intcomma }}</td>
+        <td><div class="mixbar" title="{% for k, v in x.status.items %}{{ k|humanize_slug }}: {{ v }}  {% endfor %}">{% for k, v in x.status.items %}{% if v %}<span class="c-{{ k }}" style="flex:{{ v }}"></span>{% endif %}{% endfor %}</div></td>
+        <td class="num">{{ x.success_rate|pct:1 }}</td>
+        <td class="num">{{ x.p95_latency_ms|seconds }}</td>
+        <td class="num">{{ x.total_tokens|compact }}</td>
+        <td class="num">{{ x.est_cost|usd }}</td>
+        <td class="num">{{ x.helpful_rate|pct }} <span class="muted" style="font-size:.75rem">({{ x.rated }})</span></td>
+      </tr>
+      {% empty %}<tr><td colspan="9" class="empty">No AI interactions in this period.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+<div class="grid grid-2 ai-section">
+  <div class="card">
+    <div class="card-header"><h2>Latency distribution</h2><span class="muted" style="font-size:.8rem">Successful Gemini calls</span></div>
+    <ul class="hbars">{% for b in d.latency_buckets %}<li title="{{ b.label }}: {{ b.count }} calls"><span class="name">{{ b.label }}</span><span class="track"><span class="fill" style="display:block;width:{{ b.pct|floatformat:1 }}%"></span></span><span class="num">{{ b.count }}</span></li>{% endfor %}</ul>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2>Usage by user type</h2><span class="muted" style="font-size:.8rem">Who uses AI</span></div>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Role</th><th class="num">Requests</th><th class="num">Blocked</th><th class="num">Helpful</th></tr></thead>
+      <tbody>{% for r in d.roles %}<tr><td><a href="{% url 'aiops:interactions' %}?role={{ r.role }}&range={{ f.range }}&source={{ f.source }}">{{ r.label }}</a></td><td class="num">{{ r.total }}</td><td class="num">{{ r.status.blocked }}</td><td class="num">{{ r.helpful_rate|pct }}</td></tr>
+      {% empty %}<tr><td colspan="4" class="empty">No data.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2>Guardrails triggered</h2><span class="muted" style="font-size:.8rem">Requests refused or redirected</span></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Guardrail</th><th class="num">Count</th></tr></thead>
+      <tbody>{% for name, n in d.guardrails %}<tr><td>{{ name|humanize_slug }}</td><td class="num">{{ n }}</td></tr>{% empty %}<tr><td colspan="2" class="empty">No guardrails fired.</td></tr>{% endfor %}</tbody></table></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2>Data access scope</h2><span class="muted" style="font-size:.8rem">What data AI answers were allowed to use</span></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Scope</th><th class="num">Requests</th></tr></thead>
+      <tbody>{% for name, n in d.scopes %}<tr><td>{{ name|humanize_slug }}</td><td class="num">{{ n }}</td></tr>{% empty %}<tr><td colspan="2" class="empty">No data.</td></tr>{% endfor %}</tbody></table></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2>Recent errors</h2><a href="{% url 'aiops:interactions' %}?status=error&range={{ f.range }}&source={{ f.source }}">All errors</a></div>
+    <ul class="list">
+      {% for i in recent_errors %}<li><div><a class="title" href="{% url 'aiops:interaction_detail' i.pk %}">{{ i.error_type|default:"Error" }}</a><div class="sub">{{ i.feature }} &middot; {{ i.role }} &middot; {{ i.created_at|timesince }} ago</div></div></li>
+      {% empty %}<li class="empty">No errors in this period.</li>{% endfor %}
+    </ul>
+    {% if d.errors %}<div class="card-footer muted" style="font-size:.82rem">By type: {% for t, n in d.errors %}{{ t }} ({{ n }}){% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-header"><h2>Recent thumbs-down</h2><a href="{% url 'aiops:interactions' %}?feedback=not_helpful&range={{ f.range }}&source={{ f.source }}">All</a></div>
+    <ul class="list">
+      {% for i in recent_negative %}<li><div><a class="title" href="{% url 'aiops:interaction_detail' i.pk %}">{{ i.input_preview|default:"(no preview)"|truncatechars:80 }}</a><div class="sub">{{ i.feature }} &middot; {{ i.created_at|timesince }} ago</div></div></li>
+      {% empty %}<li class="empty">No negative feedback in this period.</li>{% endfor %}
+    </ul>
+  </div>
+</div>
+
+{# ---------- System status ---------- #}
+<div class="grid grid-2 ai-section">
+  <div class="card">
+    <div class="card-header"><h2>Gemini configuration</h2>
+      <form class="inline-form" method="post" action="{% url 'aiops:health_check' %}">{% csrf_token %}<button class="btn btn-sm" type="submit">Run health check</button></form></div>
+    <dl class="kv">
+      <dt>API key</dt><dd>{% if config.key_configured %}<span class="pill-ok">✓ Configured</span> <span class="muted">(Codespaces secret, value never shown)</span>{% else %}<span class="pill-bad">✗ Missing</span> <span class="muted">Add GEMINI_API_KEY as a Codespaces secret</span>{% endif %}</dd>
+      <dt>Model</dt><dd><code>{{ config.model }}</code></dd>
+      <dt>Endpoint</dt><dd>{{ config.endpoint }}</dd>
+      <dt>Cost estimate rates</dt><dd>${{ config.cost_rates.0 }} / ${{ config.cost_rates.1 }} per 1M input / output tokens <span class="muted">(set AI_COST_INPUT_PER_M, AI_COST_OUTPUT_PER_M)</span></dd>
+      <dt>Last health check</dt><dd>{% if last_health_check %}{% ai_status_badge last_health_check.status last_health_check.get_status_display %} {{ last_health_check.created_at|timesince }} ago{% if last_health_check.latency_ms %} &middot; {{ last_health_check.latency_ms|seconds }}{% endif %}{% else %}<span class="muted">Never run</span>{% endif %}</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2>Registered AI features</h2><span class="muted" style="font-size:.8rem">aiops/features.py</span></div>
+    <ul class="list">{% for x in registered_features %}<li><div><span class="title">{{ x.name }}</span> <span class="tag">{{ x.audience }}</span><div class="sub">{{ x.description }}</div></div></li>{% endfor %}</ul>
+  </div>
+</div>
+<p class="muted" style="font-size:.8rem">Privacy: the dashboard stores only metadata and 300-character previews with emails, phone numbers, MRNs, dates, and long ID numbers redacted. Full prompts, system instructions, and retrieved records are never stored. Access is limited to AI engineers.</p>
 {% endblock %}

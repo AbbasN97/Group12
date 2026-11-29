@@ -11,6 +11,7 @@ urlpatterns = [
     path("staff/front-office/", include("frontdesk.urls")),
     path("staff/clinician/", include("clinician.urls")),
     path("staff/ai-operations/", include("aiops.urls")),
+    path("ai/", include("aiops.public_urls")),  # AI feedback from patients and visitors
     path("dev/", include("devtools.urls")),  # developer tools, only served when DEBUG is on
     path("", include("public.urls")),
 ]
