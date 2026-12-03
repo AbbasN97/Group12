@@ -167,8 +167,8 @@
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Request failed');
-      const label = data.intent === 'cancel' ? 'Open my appointments →' : data.intent === 'appointment' ? 'Request an appointment →' : '';
-      addMessage(data.reply || 'I’m sorry, I couldn’t answer that.', false, label ? { href: data.appointment_url, label } : null);
+      const label = data.intent === 'find_doctor' ? 'View matching providers →' : data.intent === 'cancel' ? 'Open my appointments →' : data.intent === 'appointment' ? (data.appointment_url === '/accounts/login/' ? 'Sign in →' : 'Request an appointment →') : '';
+      addMessage(data.reply || 'I’m sorry, I couldn’t answer that.', false, label ? { href: data.provider_url || data.appointment_url, label } : null);
       if (data.interaction_id) addFeedback(data.interaction_id);
     } catch (error) {
       addMessage('I’m having trouble connecting right now. You can still use the appointment request button above.', false);
