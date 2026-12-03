@@ -84,6 +84,7 @@ def record(
     data_scope="",
     prompt_chars=None,
     user=None,
+    sensitive=False,
     **metadata,
 ):
     """Store one AI interaction and return it (or ``None`` if storing failed)."""
@@ -109,8 +110,8 @@ def record(
             output_tokens=output_tokens,
             prompt_chars=prompt_chars if prompt_chars is not None else len(user_input or ""),
             response_chars=len(output or ""),
-            input_preview=redact(user_input),
-            output_preview=redact(output),
+            input_preview="" if sensitive else redact(user_input),
+            output_preview="" if sensitive else redact(output),
             metadata=metadata,
         )
     except Exception:

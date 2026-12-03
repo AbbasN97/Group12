@@ -82,6 +82,7 @@ def generate_text(
     request=None,
     user_input=None,
     data_scope="",
+    sensitive=False,
     **metadata,
 ):
     """Send a text prompt to Gemini and return the reply as a string.
@@ -104,6 +105,7 @@ def generate_text(
             user_input=user_input or "",
             data_scope=data_scope,
             prompt_chars=len(prompt or "") + len(system_instruction or ""),
+            sensitive=sensitive,
             **fields,
             **metadata,
         )

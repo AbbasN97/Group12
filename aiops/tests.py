@@ -103,6 +103,19 @@ class GeminiTrackingTests(TestCase):
         self.assertNotIn("full prompt", i.input_preview)  # the full prompt is never stored
 
     @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    def test_sensitive_call_records_metrics_without_content_previews(self):
+        with mock.patch.object(gemini.genai, "Client", return_value=fake_client(fake_response("Clinical summary", 80, 20))):
+            gemini.generate_text(
+                "patient chart details", feature="clinician_assistant",
+                user_input="private chart information", sensitive=True,
+            )
+        interaction = AIInteraction.objects.get()
+        self.assertEqual(interaction.input_preview, "")
+        self.assertEqual(interaction.output_preview, "")
+        self.assertEqual(interaction.response_chars, len("Clinical summary"))
+        self.assertEqual(interaction.prompt_chars, len("patient chart details"))
+
+    @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
     def test_api_failure_is_recorded_and_still_raises(self):
         with mock.patch.object(gemini.genai, "Client", return_value=fake_client(error=TimeoutError("slow"))):
             with self.assertRaises(gemini.GeminiError):

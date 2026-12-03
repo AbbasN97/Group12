@@ -1,11 +1,12 @@
 import datetime
+from unittest import mock
 
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from audit.models import AuditLog
-from clinic.models import Appointment, LabResult, MessageThread, Visit
+from clinic.models import Allergy, Appointment, LabResult, Medication, MessageThread, Problem, RefillReview, Visit
 from clinic.testing import (
     local_dt,
     make_appointment,
@@ -96,6 +97,24 @@ class ChartAccessTests(ClinicianTestCase):
         )
         self.assertFalse(AuditLog.objects.filter(action=AuditLog.Action.VIEW_CHART).exists())
 
+    @mock.patch("clinician.views.generate_brief", return_value="AI-generated summary for verification.")
+    def test_chart_assistant_uses_only_an_authorized_chart(self, generate_brief):
+        response = self.client.post(
+            reverse("clinician:chart", args=[self.patient.pk]), {"action": "assistant"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "AI-generated summary for verification.")
+        generate_brief.assert_called_once_with(self.patient, mock.ANY)
+        self.assertTrue(AuditLog.objects.filter(action=AuditLog.Action.AI_ASSISTANT_USE).exists())
+
+    @mock.patch("clinician.views.generate_brief")
+    def test_chart_assistant_denies_patients_outside_care_relationship(self, generate_brief):
+        response = self.client.post(
+            reverse("clinician:chart", args=[self.stranger.pk]), {"action": "assistant"}
+        )
+        self.assertEqual(response.status_code, 403)
+        generate_brief.assert_not_called()
+
     def test_scheduling_creates_care_relationship(self):
         make_appointment(patient=self.stranger, provider=self.provider, start=local_dt(tomorrow(), 9))
         self.assertEqual(self.client.get(reverse("clinician:chart", args=[self.stranger.pk])).status_code, 200)
@@ -107,6 +126,36 @@ class ChartAccessTests(ClinicianTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.context["can_edit"])
         self.assertEqual(self.client.get(reverse("clinician:visit_detail", args=[theirs.pk])).status_code, 403)
+
+
+class ClinicianAssistantTests(ClinicianTestCase):
+    @mock.patch("clinician.assistant.gemini.generate_text", return_value="Summary")
+    def test_summary_sends_limited_chart_context_without_identity(self, generate_text):
+        Allergy.objects.create(patient=self.patient, substance="Penicillin", reaction="Rash")
+        Problem.objects.create(patient=self.patient, description="Hypertension", status=Problem.Status.ACTIVE)
+        Medication.objects.create(patient=self.patient, name="Lisinopril", dose="10 mg", frequency="Daily")
+        thread = make_thread(
+            patient=self.patient,
+            category=MessageThread.Category.PRESCRIPTION,
+            subject="Refill request",
+            body="Please refill lisinopril 10 mg.",
+        )
+
+        from clinician.assistant import generate_brief
+
+        generate_brief(self.patient, None, thread=thread)
+
+        args, kwargs = generate_text.call_args
+        self.assertIn("Penicillin", args[0])
+        self.assertIn("Hypertension", args[0])
+        self.assertIn("Lisinopril", args[0])
+        self.assertIn("Please refill lisinopril 10 mg.", args[0])
+        self.assertNotIn(self.patient.full_name, args[0])
+        self.assertNotIn(self.patient.mrn, args[0])
+        self.assertNotIn(self.patient.email, args[0])
+        self.assertTrue(kwargs["sensitive"])
+        self.assertEqual(kwargs["data_scope"], "authorized_patient")
+        self.assertIn("Do not diagnose", kwargs["system_instruction"])
 
 
 class NoteTests(ClinicianTestCase):
@@ -205,7 +254,10 @@ class ClinicianMessagingTests(ClinicianTestCase):
 
     def test_reply_and_close(self):
         thread = make_thread(patient=self.patient, category="test_results")
-        self.client.post(reverse("clinician:thread", args=[thread.pk]), {"body": "Your results look good."})
+        self.client.post(
+            reverse("clinician:thread", args=[thread.pk]),
+            {"body": "Your results look good.", "action": "send_reply"},
+        )
         reply = thread.messages.last()
         self.assertEqual(reply.sender_name, self.provider.display_name)
         self.assertFalse(reply.from_patient)
@@ -214,3 +266,54 @@ class ClinicianMessagingTests(ClinicianTestCase):
         self.assertEqual(thread.status, MessageThread.Status.CLOSED)
         closed = self.client.get(reverse("clinician:inbox") + "?status=closed").context["threads"]
         self.assertIn(thread, closed)
+
+    @mock.patch("clinician.views.generate_brief", return_value="The patient asks about a refill.")
+    def test_assistant_summarizes_assigned_message(self, generate_brief):
+        thread = make_thread(patient=self.patient, category=MessageThread.Category.PRESCRIPTION)
+        response = self.client.post(
+            reverse("clinician:thread", args=[thread.pk]), {"action": "assistant"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "The patient asks about a refill.")
+        generate_brief.assert_called_once_with(self.patient, mock.ANY, thread=thread)
+
+    def test_refill_decision_is_recorded_and_only_prepares_reply(self):
+        thread = make_thread(patient=self.patient, category=MessageThread.Category.PRESCRIPTION)
+        initial_message_count = thread.messages.count()
+        response = self.client.post(
+            reverse("clinician:thread", args=[thread.pk]), {"action": "approve_refill"}
+        )
+        self.assertRedirects(response, reverse("clinician:thread", args=[thread.pk]))
+        review = RefillReview.objects.get(thread=thread)
+        self.assertEqual(review.decision, RefillReview.Decision.APPROVED)
+        self.assertEqual(review.decided_by, self.provider.user)
+        self.assertIn("does not send prescriptions", review.draft_reply)
+        self.assertEqual(thread.messages.count(), initial_message_count)
+        self.assertTrue(AuditLog.objects.filter(action=AuditLog.Action.REFILL_DECISION, patient=self.patient).exists())
+
+        self.client.post(
+            reverse("clinician:thread", args=[thread.pk]),
+            {"action": "send_reply", "body": "Please contact the clinic."},
+        )
+        review.refresh_from_db()
+        self.assertEqual(review.draft_reply, "Please contact the clinic.")
+        self.assertEqual(thread.messages.count(), initial_message_count + 1)
+
+    def test_refill_decision_is_unavailable_for_other_message_categories(self):
+        thread = make_thread(patient=self.patient, category=MessageThread.Category.TEST_RESULTS)
+        response = self.client.post(
+            reverse("clinician:thread", args=[thread.pk]), {"action": "approve_refill"}
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(RefillReview.objects.filter(thread=thread).exists())
+
+    def test_denial_prepares_a_doctor_editable_reply(self):
+        thread = make_thread(patient=self.patient, category=MessageThread.Category.PRESCRIPTION)
+        self.client.post(
+            reverse("clinician:thread", args=[thread.pk]), {"action": "deny_refill"}
+        )
+        review = RefillReview.objects.get(thread=thread)
+        self.assertEqual(review.decision, RefillReview.Decision.DENIED)
+        self.assertIn("not approved", review.draft_reply)
+        response = self.client.get(reverse("clinician:thread", args=[thread.pk]))
+        self.assertContains(response, review.draft_reply)

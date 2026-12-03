@@ -2,6 +2,14 @@
 {% block title %}{{ patient.full_name }} | Chart{% endblock %}
 {% block content %}
 {% include "clinician/_patient_banner.html" %}
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header"><div><h2>AI chart assistant</h2><p class="muted">Creates a short summary from this chart for your review.</p></div></div>
+  <div class="card-body">
+    <form method="post">{% csrf_token %}<button class="btn btn-secondary" name="action" value="assistant">Summarize chart</button></form>
+    {% if assistant_brief %}<div class="alert alert-info" style="margin-top:16px"><strong>AI-generated — verify against the chart.</strong><p style="white-space:pre-wrap">{{ assistant_brief }}</p></div>{% endif %}
+    <p class="muted" style="margin-bottom:0">The assistant does not diagnose or recommend treatment. Do not use this feature with real patient information.</p>
+  </div>
+</div>
 <div class="layout-main-aside">
   <div class="stack">
     {% if latest_vitals %}

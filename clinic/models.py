@@ -639,6 +639,21 @@ class MessageThread(models.Model):
         return self.status == self.Status.OPEN and last is not None and last.from_patient
 
 
+class RefillReview(models.Model):
+    class Decision(models.TextChoices):
+        APPROVED = "approved", "Approved"
+        DENIED = "denied", "Denied"
+
+    thread = models.OneToOneField(MessageThread, on_delete=models.CASCADE, related_name="refill_review")
+    decision = models.CharField(max_length=8, choices=Decision.choices)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    decided_at = models.DateTimeField(default=timezone.now)
+    draft_reply = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-decided_at"]
+
+
 class Message(models.Model):
     thread = models.ForeignKey(MessageThread, on_delete=models.CASCADE, related_name="messages")
     sender = models.ForeignKey(
