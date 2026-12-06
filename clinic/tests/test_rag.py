@@ -83,12 +83,17 @@ class RagChatViewTests(TestCase):
         self.assertIn("ONLY", gen.call_args.kwargs["system_instruction"])
         self.assertEqual(data["sources"], [{"title": "Cancellations: Late cancellations", "url": "/patient-resources/cancel/"}])
 
-    def test_no_context_skips_gemini(self):
-        with mock.patch.object(gemini, "generate_text") as gen:
+    def test_no_context_tells_gemini_there_is_nothing_to_use(self):
+        with mock.patch.object(gemini, "generate_text", return_value="I don't have that.") as gen:
             data = self.chat("quantum chromodynamics lagrangian").json()
-        gen.assert_not_called()
-        self.assertIn("don't have that information", data["reply"])
+        self.assertIn("No relevant passages", gen.call_args.args[0])
         self.assertEqual(data["sources"], [])
+
+    def test_cancellation_policy_question_reaches_rag_not_appointment_lookup(self):
+        with mock.patch.object(gemini, "generate_text", return_value="$35 [1]") as gen:
+            data = self.chat("What is the late cancellation fee?").json()
+        gen.assert_called_once()
+        self.assertNotIn("Sign in", data["reply"])
 
     def test_emergency_guardrail_still_runs_before_retrieval(self):
         with mock.patch.object(rag, "retrieve") as retrieve:
