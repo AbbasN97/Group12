@@ -31,6 +31,11 @@ FEATURES = {
         "audience": EMPLOYEE,
         "description": "Summarizes a patient's chart before a visit, for the treating doctor only.",
     },
+    "clinician_assistant": {
+        "name": "Clinician chart and message assistant",
+        "audience": EMPLOYEE,
+        "description": "Summarizes an authorized patient's chart and secure message for the treating doctor; does not make care or refill decisions.",
+    },
     "message_draft": {
         "name": "Portal message drafts",
         "audience": EMPLOYEE,

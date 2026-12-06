@@ -28,6 +28,8 @@ class AuditLog(models.Model):
         MARK_NO_SHOW = "mark_no_show", "Marked no-show"
         SEND_MESSAGE = "send_message", "Sent message"
         CLOSE_THREAD = "close_thread", "Closed message thread"
+        AI_ASSISTANT_USE = "ai_assistant_use", "Used clinician AI assistant"
+        REFILL_DECISION = "refill_decision", "Recorded refill decision"
         SAVE_VISIT_NOTE = "save_visit_note", "Saved visit note"
         SIGN_VISIT_NOTE = "sign_visit_note", "Signed visit note"
 

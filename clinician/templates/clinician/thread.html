@@ -6,10 +6,29 @@
   <div class="card">
     <div class="card-header"><div><h2>{{ thread.subject }}</h2><span class="muted">{{ thread.get_category_display }}</span></div>{% status_badge thread.status thread.get_status_display %}</div>
     {% include "includes/conversation.html" %}
+    <div class="card-body" style="border-top:1px solid var(--line)">
+      <form method="post">{% csrf_token %}<button class="btn btn-secondary" name="action" value="assistant">Summarize message and chart</button></form>
+      {% if assistant_brief %}<div class="alert alert-info" style="margin-top:16px"><strong>AI-generated — verify against the chart.</strong><p style="white-space:pre-wrap">{{ assistant_brief }}</p></div>{% endif %}
+      <p class="muted" style="margin-bottom:0">The assistant summarizes only; it does not make clinical or refill decisions. Do not use with real patient information.</p>
+    </div>
+    {% if thread.category == 'prescription' %}
+    <div class="card-body" style="border-top:1px solid var(--line)">
+      <h3>Refill decision</h3>
+      {% if refill_review %}<p>Recorded as <strong>{{ refill_review.get_decision_display }}</strong> by {{ refill_review.decided_by.get_full_name|default:refill_review.decided_by.username }} on {{ refill_review.decided_at|date:"M j, Y g:i A" }}.</p>{% else %}<p>No doctor decision recorded.</p>{% endif %}
+      <p class="muted">Approval or denial records your decision only. It does not update the medication list or send a prescription to a pharmacy. Review the reply draft below before sending it.</p>
+    </div>
+    {% endif %}
     <div class="card-footer">
       <form method="post">{% csrf_token %}
         {% include "includes/field.html" with field=form.body %}
-        <div class="form-actions"><button class="btn" type="submit">Send reply</button>{% if thread.status == 'open' %}<button class="btn btn-secondary" type="submit" name="action" value="close" formnovalidate>Close conversation</button>{% endif %}</div>
+        <div class="form-actions">
+          {% if thread.category == 'prescription' %}
+          <button class="btn btn-secondary" type="submit" name="action" value="approve_refill">Approve &amp; prepare reply</button>
+          <button class="btn btn-secondary" type="submit" name="action" value="deny_refill">Deny &amp; prepare reply</button>
+          {% endif %}
+          <button class="btn" type="submit" name="action" value="send_reply">Send reply</button>
+          {% if thread.status == 'open' %}<button class="btn btn-secondary" type="submit" name="action" value="close" formnovalidate>Close conversation</button>{% endif %}
+        </div>
       </form>
     </div>
   </div>

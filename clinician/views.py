@@ -11,9 +11,11 @@ from accounts.decorators import role_required
 from accounts.models import User
 from audit.models import AuditLog
 from audit.utils import log_event
-from clinic.models import Appointment, LabResult, MessageThread, Patient, Provider, Visit
+from clinic.gemini import GeminiError
+from clinic.models import Appointment, LabResult, MessageThread, Patient, Provider, RefillReview, Visit
 from clinic.services import patients_for_provider, provider_can_view_patient, reply_to_thread
 
+from .assistant import generate_brief
 from .forms import ReplyForm, VisitNoteForm
 
 doctor_required = role_required(User.Role.DOCTOR)
@@ -125,6 +127,13 @@ def chart(request, pk):
     )
     _require_chart_access(request, provider, patient)
     log_event(request, AuditLog.Action.VIEW_CHART, patient=patient, target=patient)
+    assistant_brief = ""
+    if request.method == "POST" and request.POST.get("action") == "assistant":
+        try:
+            assistant_brief = generate_brief(patient, request)
+            log_event(request, AuditLog.Action.AI_ASSISTANT_USE, patient=patient, target=patient, feature="chart_summary")
+        except GeminiError as exc:
+            messages.error(request, str(exc))
     now = timezone.now()
     labs = patient.lab_results.select_related("ordered_by")[:30]
     context = {
@@ -141,6 +150,7 @@ def chart(request, pk):
         .order_by("start"),
         "threads": patient.message_threads.filter(queue=MessageThread.Queue.CLINICAL)[:5],
         "latest_vitals": patient.visits.exclude(blood_pressure="").first(),
+        "assistant_brief": assistant_brief,
     }
     return render(request, "clinician/chart.html", context)
 
@@ -247,16 +257,66 @@ def thread_detail(request, pk):
         queue=MessageThread.Queue.CLINICAL,
         assigned_provider=provider,
     )
-    form = ReplyForm(request.POST or None)
+    review = getattr(thread, "refill_review", None)
+    action = request.POST.get("action", "") if request.method == "POST" else ""
+    form = ReplyForm(
+        request.POST if action in ("send_reply", "approve_refill", "deny_refill") else None,
+        initial={"body": review.draft_reply if review else ""},
+    )
+    assistant_brief = ""
     if request.method == "POST":
-        if request.POST.get("action") == "close":
+        if action == "assistant":
+            try:
+                assistant_brief = generate_brief(thread.patient, request, thread=thread)
+                log_event(
+                    request,
+                    AuditLog.Action.AI_ASSISTANT_USE,
+                    patient=thread.patient,
+                    target=thread,
+                    feature="message_summary",
+                )
+            except GeminiError as exc:
+                messages.error(request, str(exc))
+        elif action in ("approve_refill", "deny_refill"):
+            if thread.category != MessageThread.Category.PRESCRIPTION:
+                raise Http404
+            decision = (
+                RefillReview.Decision.APPROVED
+                if action == "approve_refill"
+                else RefillReview.Decision.DENIED
+            )
+            default_reply = (
+                "Your refill request was approved by your care team. This portal does not send prescriptions "
+                "to pharmacies. Your care team will follow up through the prescribing workflow."
+                if decision == RefillReview.Decision.APPROVED
+                else "Your refill request was not approved. Please contact the clinic if you have questions."
+            )
+            review, _ = RefillReview.objects.update_or_create(
+                thread=thread,
+                defaults={
+                    "decision": decision,
+                    "decided_by": request.user,
+                    "decided_at": timezone.now(),
+                    "draft_reply": form["body"].value() or default_reply,
+                },
+            )
+            log_event(
+                request,
+                AuditLog.Action.REFILL_DECISION,
+                patient=thread.patient,
+                target=review,
+                decision=decision,
+            )
+            messages.success(request, f"Refill request {decision}. Review the patient reply draft before sending.")
+            return redirect("clinician:thread", pk=thread.pk)
+        elif action == "close":
             thread.status = MessageThread.Status.CLOSED
             thread.staff_has_unread = False
             thread.save(update_fields=["status", "staff_has_unread"])
             log_event(request, AuditLog.Action.CLOSE_THREAD, patient=thread.patient, target=thread)
             messages.success(request, "Conversation closed.")
             return redirect("clinician:inbox")
-        if form.is_valid():
+        elif action == "send_reply" and form.is_valid():
             reply_to_thread(
                 thread=thread,
                 body=form.cleaned_data["body"],
@@ -264,6 +324,9 @@ def thread_detail(request, pk):
                 from_patient=False,
                 sender_name=provider.display_name,
             )
+            if review:
+                review.draft_reply = form.cleaned_data["body"]
+                review.save(update_fields=["draft_reply"])
             log_event(request, AuditLog.Action.SEND_MESSAGE, patient=thread.patient, target=thread, by="clinician")
             messages.success(request, "Reply sent to patient.")
             return redirect("clinician:thread", pk=thread.pk)
@@ -279,5 +342,7 @@ def thread_detail(request, pk):
         "medications": thread.patient.medications.filter(is_active=True),
         "problems": thread.patient.problems.filter(status="active"),
         "recent_labs": thread.patient.lab_results.all()[:6],
+        "assistant_brief": assistant_brief,
+        "refill_review": review,
     }
     return render(request, "clinician/thread.html", context)

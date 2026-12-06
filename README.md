@@ -66,6 +66,8 @@ On your own computer, run `export GEMINI_API_KEY=...` before `runserver`. The `/
 
 Every AI feature reports to the AI operations dashboard. Pass `feature=` and `request=` to `gemini.generate_text()` and the call is recorded automatically; record non-Gemini answers (rule-based replies, guardrail refusals) with `aiops.tracking.record()`. Register new feature slugs in [aiops/features.py](aiops/features.py). Details: [docs/AI_DASHBOARD.md](docs/AI_DASHBOARD.md).
 
+Doctors can use the AI chart and message assistant from a patient chart or clinical inbox thread. It summarizes assigned-patient information for clinician review; it does not make treatment or refill decisions. Prescription refill approval/denial is recorded separately by the doctor and only prepares a reply draft. This app has no e-prescribing or pharmacy connection, and the feature is for synthetic demo data only—never send real patient information to Gemini.
+
 ```bash
 python manage.py seed_ai_activity          # load ~600 synthetic AI interactions for demos
 python manage.py seed_ai_activity --clear  # remove them again

@@ -61,6 +61,7 @@ Filters at the top apply to everything: **time range** (24h / 7d / 30d / 90d), *
 - **Access is enforced in Django**, not in the template: every dashboard view uses `role_required(User.Role.AI_ENGINEER)`. Other roles get HTTP 403 and an `access_denied` audit event; anonymous users are sent to sign-in.
 - **No full prompts are stored.** Features pass only what the user typed as `user_input`; system instructions and any records added to the prompt are stored as a character count only.
 - **Previews are redacted and truncated to 300 characters**: emails, MRNs (`AFH######`), dates, phone numbers, SSNs, and long ID numbers (insurance/member/card) are replaced with tags like `[email]`.
+- **Clinical assistant interactions suppress both previews** and retain operational metadata only. The clinician assistant is for synthetic demo records; never send real patient information to Gemini.
 - **The API key is never displayed**, only whether it is configured. It lives in the `GEMINI_API_KEY` Codespaces secret.
 - **Feedback can only be given by the person who received the answer**: the signed-in owner, or for visitors the same browser session (stored as a SHA-256 hash). Anyone else gets 403.
 - AI engineers see usage metadata, not patient charts; they still cannot open the portal, front-office, or clinician workspaces.
@@ -83,6 +84,8 @@ tracking.record(request, "visit_prep", status="blocked", guardrail="not_care_tea
 ```
 
 Then add the slug to `aiops/features.py`. The patient chat (Alderwick Assist) is already instrumented this way, including an emergency guardrail that answers with 911/988 guidance *before* any Gemini call, and 👍/👎 buttons under each answer.
+
+The clinician assistant uses the same Gemini tracking hook with `sensitive=True`. It only summarizes the assigned patient's chart and secure message; it must not make treatment or refill decisions. Its AI previews are suppressed in AI operations. The doctor's approval/denial is stored in the audit log and a refill review record; replies are drafts until the doctor explicitly sends them. The app does not connect to email, e-prescribing, or pharmacies.
 
 ## 5. Testing
 
