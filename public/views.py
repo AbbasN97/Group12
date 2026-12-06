@@ -218,21 +218,26 @@ def assistant_chat(request):
             return respond({"reply": f"I found: {details}. Use the Cancel button on your appointments page. Visits within 24 hours must be changed by calling the clinic.", "intent": "cancel", "appointment_url": "/portal/appointments/"}, status="rule_based", data_scope="own_record")
         return respond({"reply": f"Your upcoming appointments: {details}.", "intent": "appointment", "appointment_url": "/portal/appointments/"}, status="rule_based", data_scope="own_record")
 
-    specialties = "; ".join(Provider.objects.filter(is_active=True).values_list("specialty__name", flat=True).distinct())
-    system = ("You are Alderwick Assist. Give concise, friendly answers using only public Alderwick information. "
-              "You can answer questions about providers, locations, insurance, portal access, and appointment requests. "
-              "Never ask for medical details, dates of birth, insurance IDs, diagnoses, or other sensitive data. "
-              "For emergencies, tell the visitor to call 911. Never claim an appointment is booked, cancelled, or changed.")
+    # RAG: retrieve relevant public content, then have Gemini answer only from it.
+    from clinic import rag
+
+    chunks = rag.retrieve(message)
+    sources = [{"title": s.title, "url": s.url} for s in rag.sources_for(chunks)]
+    if not chunks:
+        return respond({"reply": "I don't have that information. Please call the clinic or use the secure appointment request form and the team will help.",
+                        "intent": "general", "sources": []}, status="rule_based", guardrail="no_context")
     try:
-        reply = gemini.generate_text(f"Visitor question: {message}\nAvailable specialties: {specialties}", system_instruction=system,
-                                     feature="patient_assistant", request=request, user_input=message, data_scope="public")
+        reply = gemini.generate_text(rag.build_prompt(message, chunks), system_instruction=rag.SYSTEM_INSTRUCTION,
+                                     feature="patient_assistant", request=request, user_input=message, data_scope="public",
+                                     rag_chunks=len(chunks), rag_sources=[c.title for c in chunks])
         status = "success"
     except gemini.GeminiError:
         reply = "I can help you find care. Use our secure appointment request form and the team will contact you."
         status = "error"  # generate_text already recorded the failure
+        sources = []
     intent = "appointment" if any(word in lower for word in ("appointment", "book", "schedule")) else "general"
     url = "/portal/appointments/request/" if is_patient else "/request-appointment/"
-    payload = {"reply": reply, "intent": intent, "appointment_url": url}
+    payload = {"reply": reply, "intent": intent, "appointment_url": url, "sources": sources}
     if status == "error":
         interaction = getattr(request, "ai_interaction", None)
         payload["interaction_id"] = interaction.pk if interaction else None
