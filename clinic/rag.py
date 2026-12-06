@@ -14,8 +14,8 @@ Pipeline (all public data only, so nothing sensitive can reach the prompt):
                  returns the answer plus the source pages (``Source.url``) so the
                  patient can verify it.
 
-If nothing relevant is found, retrieve() returns [] and the caller can say so
-instead of letting the model guess.
+If nothing relevant is found, retrieve() returns [] and the prompt tells Gemini
+there is no context, so it says it doesn't know instead of guessing.
 
 Only ``is_public`` policy documents and active providers are indexed. Never add
 patient records, messages, or anything non-public here.
@@ -165,7 +165,10 @@ SYSTEM_INSTRUCTION = (
 
 
 def build_prompt(question, chunks):
-    context = "\n\n".join(f"[{i}] ({c.title})\n{c.text}" for i, c in enumerate(chunks, start=1))
+    if chunks:
+        context = "\n\n".join(f"[{i}] ({c.title})\n{c.text}" for i, c in enumerate(chunks, start=1))
+    else:
+        context = "(No relevant passages were found. Say you don't have that information.)"
     return f"Context passages:\n{context}\n\nVisitor question: {question}"
 
 
