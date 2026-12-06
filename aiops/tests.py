@@ -291,6 +291,15 @@ class PatientAssistantInstrumentationTests(TestCase):
 
     url = "/ai/assistant/"
 
+    def setUp(self):
+        from clinic.models import PolicyDocument
+
+        PolicyDocument.objects.create(
+            title="Cancellation policy", slug="cancellation", category="patient_policy",
+            summary="How to cancel.", body="## Cancel\n- Cancel at least 24 hours before your appointment.",
+            effective_date=datetime.date(2026, 1, 1),
+        )
+
     def chat(self, message):
         return self.client.post(self.url, json.dumps({"message": message}), content_type="application/json")
 
@@ -305,7 +314,7 @@ class PatientAssistantInstrumentationTests(TestCase):
     @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
     def test_gemini_answer_recorded_once_and_rateable_by_same_visitor(self):
         with mock.patch.object(gemini.genai, "Client", return_value=fake_client(fake_response("We have 6 specialties."))):
-            data = self.chat("What specialties do you have?").json()
+            data = self.chat("What is the cancellation policy?").json()
         self.assertEqual(AIInteraction.objects.count(), 1)
         i = AIInteraction.objects.get()
         self.assertEqual((i.status, i.role, i.data_scope), ("success", "anonymous", "public"))
@@ -315,6 +324,6 @@ class PatientAssistantInstrumentationTests(TestCase):
 
     @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""})
     def test_fallback_when_gemini_unavailable(self):
-        data = self.chat("Do you take Aetna?").json()
+        data = self.chat("How do I cancel my appointment?").json()
         self.assertIn("appointment request", data["reply"])
         self.assertEqual(AIInteraction.objects.get().status, "error")
