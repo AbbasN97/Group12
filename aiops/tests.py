@@ -324,6 +324,6 @@ class PatientAssistantInstrumentationTests(TestCase):
 
     @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""})
     def test_fallback_when_gemini_unavailable(self):
-        data = self.chat("How do I cancel my appointment?").json()
+        data = self.chat("What is the cancellation policy?").json()
         self.assertIn("appointment request", data["reply"])
         self.assertEqual(AIInteraction.objects.get().status, "error")
